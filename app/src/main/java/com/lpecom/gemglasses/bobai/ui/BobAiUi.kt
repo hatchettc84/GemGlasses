@@ -363,7 +363,7 @@ fun TechnicalBadge(label: String, value: String, modifier: Modifier = Modifier) 
 }
 
 @Composable
-fun MockBanner(modifier: Modifier = Modifier) {
+fun MockBanner(modifier: Modifier = Modifier, showMockNotice: Boolean = true) {
     val brand = LocalIndustrialBrand.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -413,8 +413,9 @@ fun MockBanner(modifier: Modifier = Modifier) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // High-visibility OSHA caution strip for Mock Data disclosure
-            Row(
+            // High-visibility OSHA caution strip for Mock Data disclosure. A phone paired to the
+            // office shows no demo content, so the strip is hidden there.
+            if (showMockNotice) Row(
                 Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f))
@@ -727,7 +728,10 @@ fun BobAiRoot(legacyContent: @Composable () -> Unit) {
                                 },
                             )
                         } else {
-                            MockBanner(Modifier.statusBarsPadding())
+                            MockBanner(
+                                Modifier.statusBarsPadding(),
+                                showMockNotice = snapshot.packs.none { it.id == com.lpecom.gemglasses.bobai.data.OFFICE_PACK_ID },
+                            )
                         }
                     },
                     bottomBar = {

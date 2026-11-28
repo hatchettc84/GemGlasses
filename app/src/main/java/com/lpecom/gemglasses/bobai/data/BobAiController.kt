@@ -77,13 +77,14 @@ class BobAiController(
 
     private fun seed(): StoreSnapshot {
         val t = now()
-        val sample = Job(
-            id = "job-mock-sample", tenantId = MockContent.TENANT,
-            site = "[MOCK] Riverside Clinic — mechanical room 2",
-            status = JobStatus.OPEN, createdAt = t, updatedAt = t, isMock = true,
-        )
-        return StoreSnapshot(jobs = listOf(sample), packs = MockContent.initialPacks(t)).also(persist)
+        return StoreSnapshot(jobs = listOf(mockSampleJob(t)), packs = MockContent.initialPacks(t)).also(persist)
     }
+
+    private fun mockSampleJob(t: Long) = Job(
+        id = "job-mock-sample", tenantId = MockContent.TENANT,
+        site = "[MOCK] Riverside Clinic — mechanical room 2",
+        status = JobStatus.OPEN, createdAt = t, updatedAt = t, isMock = true,
+    )
 
     private fun mutate(block: (StoreSnapshot) -> StoreSnapshot) {
         _state.update(block)
@@ -167,6 +168,8 @@ class BobAiController(
 
     fun procedureFor(session: Session?): Procedure? {
         val eq = session?.equipment?.takeIf { it.isConfirmed } ?: return null
+        // The only procedures are fictional demos: none on a phone paired to the office.
+        if (officeActive()) return null
         return MockContent.procedures.firstOrNull { eq.model in it.applicableModels }
     }
 
@@ -352,8 +355,13 @@ class BobAiController(
             state = PackState.COMPLETE, downloadedAt = t, lastVerifiedAt = t, expiresAt = k.expiresAt,
         )
         mutate { s ->
-            // Paired: the office pack replaces the built-in demo packs.
-            s.copy(packs = s.packs.filter { it.id != OFFICE_PACK_ID && it.id !in DEMO_PACK_IDS } + pack)
+            // Paired: the office pack replaces the built-in demo packs, and demo jobs go too
+            // (except one with a live session, which stays until that session ends).
+            val liveJobIds = s.sessions.filter { it.status != SessionStatus.ENDED }.map { it.jobId }.toSet()
+            s.copy(
+                packs = s.packs.filter { it.id != OFFICE_PACK_ID && it.id !in DEMO_PACK_IDS } + pack,
+                jobs = s.jobs.filter { !it.isMock || it.id in liveJobIds },
+            )
         }
     }
 
@@ -371,9 +379,10 @@ class BobAiController(
             val kept = s.packs.filter { it.id != OFFICE_PACK_ID }
             // Unpaired: the demo packs come back so the app can still be tried out.
             val demo = MockContent.initialPacks(now()).filter { d -> kept.none { it.id == d.id } }
+            val jobs = s.jobs.filter { it.officeId == null || it.id in liveJobIds }
             s.copy(
                 packs = kept + demo,
-                jobs = s.jobs.filter { it.officeId == null || it.id in liveJobIds },
+                jobs = if (jobs.any { it.isMock }) jobs else listOf(mockSampleJob(now())) + jobs,
             )
         }
     }

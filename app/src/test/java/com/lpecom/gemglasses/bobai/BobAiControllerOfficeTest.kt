@@ -82,7 +82,7 @@ class BobAiControllerOfficeTest {
         assertFalse("office-a" in ids)
         assertTrue("office-b" in ids)   // has a live session
         assertTrue("office-c" in ids)
-        assertTrue("job-mock-sample" in ids)
+        assertFalse("job-mock-sample" in ids) // demo job hidden while paired
         val cJob = c.job("office-c")!!
         assertEquals("Site c", cJob.site)
         assertEquals("c", cJob.officeId)
@@ -190,5 +190,40 @@ class BobAiControllerOfficeTest {
         assertFalse(c.officeActive())
         assertEquals(demoPacks, c.state.value.packs.map { it.id }.toSet())
         assertTrue(c.knowledge.allDocuments().any { it.isMock })
+        assertEquals(1, c.state.value.jobs.count { it.id == "job-mock-sample" })
+    }
+
+    @Test fun `pairing removes the demo job`() {
+        val idle = controller()
+        assertTrue(idle.job("job-mock-sample") != null)
+        idle.applyOfficeKnowledge(knowledge())
+        assertNull(idle.job("job-mock-sample"))
+    }
+
+    @Test fun `a demo job with a live session stays until that session ends`() {
+        val busy = controller()
+        busy.startOrResume("job-mock-sample")
+        busy.applyOfficeKnowledge(knowledge())
+        assertTrue(busy.job("job-mock-sample") != null)
+        busy.endSession()
+        busy.applyOfficeKnowledge(knowledge())
+        assertNull(busy.job("job-mock-sample"))
+    }
+
+    @Test fun `demo procedures are offered on an unpaired phone`() {
+        val unpaired = controller()
+        unpaired.startOrResume()
+        unpaired.confirmEquipment("ABC-123", "SN1")
+        assertTrue(unpaired.procedureFor(unpaired.activeSession()) != null)
+    }
+
+    @Test fun `no demo procedure on a paired phone`() {
+        val paired = controller()
+        val base = knowledge()
+        paired.applyOfficeKnowledge(base.copy(documents = base.documents.map { it.copy(applicableModels = setOf("ABC-123")) }))
+        paired.startOrResume()
+        paired.confirmEquipment("ABC-123", "SN1")
+        assertNull(paired.procedureFor(paired.activeSession()))
+        assertNull(paired.engine(paired.activeSession()))
     }
 }

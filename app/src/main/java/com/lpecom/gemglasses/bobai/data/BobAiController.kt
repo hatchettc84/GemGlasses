@@ -67,7 +67,7 @@ class BobAiController(
     )
 
     private fun initial(): StoreSnapshot = when (val r = store.load()) {
-        is LoadResult.Loaded -> r.snapshot
+        is LoadResult.Loaded -> tidySessions(r.snapshot).also { if (it != r.snapshot) persist(it) }
         LoadResult.Missing -> seed()
         is LoadResult.Corrupted -> {
             loadWarning = "Saved jobs could not be read and were set aside (${r.backup.name}). Starting fresh."
@@ -106,7 +106,7 @@ class BobAiController(
         activeSession()?.let { if (jobId == null || it.jobId == jobId) return it }
         val t = now()
         val job = jobId?.let(::job) ?: Job(
-            id = newId(), tenantId = MockContent.TENANT, site = "Unassigned session",
+            id = newId(), tenantId = MockContent.TENANT, site = UNASSIGNED_SITE,
             createdAt = t, updatedAt = t,
         )
         val session = Session(
@@ -288,9 +288,39 @@ class BobAiController(
 
     fun endSession(): Session? {
         val ended = updateActive { s -> s.copy(status = SessionStatus.ENDED, draftSummary = s.draftSummary.ifBlank { draftSummary(s) }) }
-        mutate { it.copy(activeSessionId = null) }
+        mutate { s -> reopenIdleJobs(s.copy(activeSessionId = null)) }
         return ended
     }
+
+    /** A job with no live session is not "in progress" (its summary may still await review). */
+    private fun reopenIdleJobs(s: StoreSnapshot): StoreSnapshot {
+        val live = s.sessions.filter { it.status != SessionStatus.ENDED }.map { it.jobId }.toSet()
+        return s.copy(
+            jobs = s.jobs.map { if (it.status == JobStatus.IN_PROGRESS && it.id !in live) it.copy(status = JobStatus.OPEN) else it },
+        )
+    }
+
+    /**
+     * Run on launch. Walk-up "Unassigned session" jobs whose sessions all ended without recording
+     * anything (only automatic system lines, no notes, photos or procedure steps) are removed with
+     * those sessions; jobs left "in progress" with no live session go back to open.
+     */
+    private fun tidySessions(s: StoreSnapshot): StoreSnapshot {
+        val byJob = s.sessions.groupBy { it.jobId }
+        val emptyWalkUps = s.jobs.filter { j ->
+            j.officeId == null && !j.isMock && j.site == UNASSIGNED_SITE &&
+                byJob[j.id].orEmpty().all { it.status == SessionStatus.ENDED && it.recordedNothing() }
+        }.map { it.id }.toSet()
+        return reopenIdleJobs(
+            s.copy(
+                jobs = s.jobs.filter { it.id !in emptyWalkUps },
+                sessions = s.sessions.filter { it.jobId !in emptyWalkUps },
+            ),
+        )
+    }
+
+    private fun Session.recordedNothing() =
+        mediaReferences.isEmpty() && procedureState == null && observations.all { it.kind == ObservationKind.SYSTEM }
 
     fun saveSummary(sessionId: String, text: String, reviewed: Boolean) {
         val jobId = session(sessionId)?.jobId
@@ -442,3 +472,6 @@ const val MOCK_PHOTO_PREFIX = "mock-photo-"
 
 /** True for placeholder references made by [BobAiController.mockCapture]. */
 fun isMockPhoto(ref: String): Boolean = ref.startsWith(MOCK_PHOTO_PREFIX)
+
+/** Site name of a job started from Home without picking a job first. */
+const val UNASSIGNED_SITE = "Unassigned session"
